@@ -1,5 +1,34 @@
 # FX30 QEMU 运行时（ILME-FX30 6.01）
 
+## fx30-enhanced · 浏览器交互版
+
+[English quick start](README.en.md) · [增强代码来源](https://github.com/fantangCK/fx30-fw-research/tree/522e1b49c0da89b19a7dc96826421e67fd83d135/qemu) · [第三方许可](THIRD-PARTY.md)
+
+本分支已集成研究套件，不需要另外执行 `install.sh`，也不依赖 Pilot 或 RAMFX 源码。`main` 保留上游版本。请在 Linux 或 WSL2 的 ext4 目录中构建，使用 Python 3.11+ 和自行取得的 FX30 6.01 固件。WSL 冷启动实验前先保存其他任务，在 PowerShell 执行 `wsl --shutdown`，等待 10 秒再打开 Ubuntu。
+
+```bash
+bash build-qemu.sh /path/to/qemu-11.1.2.tar.xz
+bash start.sh prepare --bodydata /path/to/BODYDATA.DAT
+bash tools/build-ui.sh
+python3 tools/stage-ui.py
+bash tools/fx30-web.sh --power-save-off
+```
+
+打开 `http://127.0.0.1:8765/` 查看 LCD、按键、触控和串口日志。控制台只监听本机，启动前核对 `ui.cpio` 大小及 SHA-256。Windows 可设置 `FX30_WSL_ROOT` 为增强版 Linux 绝对路径后运行 `fx30-start.bat`。另开终端可用 `python3 runtime/analysis/keypad.py`。队列在 `runtime/analysis/menu-runs/navq/`，截图、探针和日志保存在对应运行目录。用 Ctrl+C 停止。
+
+- `--port 8766` 更换端口；`--settle 60` 设置就绪后等待秒数。`--power-save-off` 只按原厂菜单顺序操作一次，不持久化。
+- `--raw-test` 和 `--shoot` 是两组按键回放，不会自动更改镜像。先按下表重新打包，再启动。位置式按键依赖初始菜单状态。
+
+| 菜单 | 打包命令 | 非交互运行命令 |
+|---|---|---|
+| RAW 文件类型 | `FX30_RAW_MENU=1 python3 tools/stage-ui.py` | `python3 tools/run-ui.py --raw-menu` |
+| RAW + 连拍 | `FX30_RAW_MENU=1 FX30_APPFW_BURST=1 python3 tools/stage-ui.py` | `python3 tools/run-ui.py --raw-menu --appfw-burst` |
+| 恢复默认 | `python3 tools/stage-ui.py` | `python3 tools/run-ui.py` |
+
+`FX30_NATIVE_STILL=1` 在启动时请求静态影像模式，`0` 显式关闭；默认仅连拍和像素位移配置启用。模拟器中的 RAW 三槽菜单不代表 ADC14 或实际出片已验证。调试工具包括 `display_debug.py`、`slab-watch.py`、`slab-cache-trace.py`、`ramfx_checkpoint.py`、`ppm2png.py` 和 `tools/extract-mmca.py`。以下为上游说明和历史验收记录。
+
+---
+
 > **实机测试前必须清理 WBI：任何固件修改后（包括补丁部署、更新和恢复），上实机测试前都必须清理 WBI（Warm Boot Image，快速启动镜像），避免从旧快照恢复并继续运行旧代码。** 清理前保留原始值和恢复方案；按目标机型、固件版本已验证的流程操作，并读回确认旧镜像已失效，再完整冷启动并核对实际加载的新代码。不能只看命令返回成功，也不能因为以前清过就跳过本次检查。FX30 6.01 的已验证失效与读回步骤见[实机连拍部署记录](report/2026-11-04-fx30-device-burst/README.md)，机制与误判边界见[WBI 兼容性报告](report/2026-11-04-fx30-libjit-wbi/README.md)。现有部署／恢复脚本只检查 WBI，不会自动清理；其它机型不可照搬 FX30 的分区号、偏移或命令。
 
 在 Linux 电脑的隔离 QEMU 中启动 Sony FX30 6.01 原厂系统，显示原厂拍摄页面，并通过原输入回调操作 MENU。实验 profile 已支持 **XAVC HS 4K 29.97p／25p**，也保留原 Drive Mode 的四档连拍速度设置。

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize('profile', ['stock', 'pixel', 'focus'])
+@pytest.mark.parametrize('profile', ['stock', 'pixel', 'focus', 'raw', 'combo'])
 @pytest.mark.parametrize("failure", [None, "Exception>", "Kernel panic", "diag-timeout", "diag-rc", "mailbox"])
 def test_runner_retains_evidence_and_reports_failures(tmp_path, monkeypatch, failure, profile):
     script = Path(__file__).resolve().parents[2] / "tools/run-ui.py"
@@ -21,7 +21,8 @@ def test_runner_retains_evidence_and_reports_failures(tmp_path, monkeypatch, fai
     kit.mkdir(parents=True)
     image=b'test cpio image'
     (kit / "ui.cpio").write_bytes(image)
-    (kit / "ui-assets.json").write_text(json.dumps({"appfw_burst": {"enabled": False},
+    (kit / "ui-assets.json").write_text(json.dumps({"appfw_burst": {"enabled": profile == 'combo'},
+        "appfw_rawmenu": {"enabled": profile in ('raw', 'combo')},
         "appfw_pixel_shift": {"enabled": profile == 'pixel'},
         "appfw_movie_focus": {"enabled": profile == 'focus'},
         "cpio": {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}}))
@@ -65,7 +66,9 @@ def test_runner_retains_evidence_and_reports_failures(tmp_path, monkeypatch, fai
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "argv", [str(copied), "--seconds", "0", "--key", "ENTER", "--name", "exit-test"]
                         + (["--pixel-shift", "--key", "EXPOSURE_MODE"] if profile == 'pixel' else
-                           ["--movie-focus", "--key", "FN"] if profile == 'focus' else []))
+                           ["--movie-focus", "--key", "FN"] if profile == 'focus' else
+                           ['--raw-menu'] if profile == 'raw' else
+                           ['--raw-menu', '--appfw-burst'] if profile == 'combo' else []))
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
     if failure is None:
         runpy.run_path(str(copied), run_name="__main__")
@@ -116,7 +119,7 @@ def test_runner_rejects_cpio_identity_mismatch_before_vm(tmp_path, monkeypatch, 
     assert error.value.code == 2
 
 
-@pytest.mark.parametrize('arguments', [['--key','EXPOSURE_MODE'], ['--pixel-shift','--hevc30'],
+@pytest.mark.parametrize('arguments', [['--raw-menu','--hevc30'], ['--key','EXPOSURE_MODE'], ['--pixel-shift','--hevc30'],
                                       ['--movie-focus','--pixel-shift'], ['--movie-focus','--hevc30']])
 def test_runner_rejects_unsupported_exposure_input_or_mixed_profiles_before_vm(monkeypatch, arguments):
     script=Path(__file__).resolve().parents[2] / 'tools/run-ui.py'

@@ -12,3 +12,10 @@
 | lincan19540/fx30-firmware-research | CC BY-NC-SA 4.0 | 隐藏连拍 BK4 属性、成对位置与校验和方法；相关离线虚拟配置实现保留署名，不复制其真机/USB写入代码 |
 
 本包不包含任何 Sony 固件、字体、私有设置或虚拟磁盘镜像。
+
+## FX30 enhanced Web UI
+
+[runtime/analysis/astra_web_ui.html](runtime/analysis/astra_web_ui.html) is adapted from
+[nolan2628/ZVE10-Astra-Public](https://github.com/nolan2628/ZVE10-Astra-Public/blob/7e459aa5e8315ba29c4de5bfa5c87ecbbea01986/tools/qemu/astra_web_ui.html).
+The adapted page is distributed under [GPL-3.0](runtime/analysis/ASTRA-COPYING), not the root MIT license.
+The integration is derived from the [FX30 research kit](https://github.com/fantangCK/fx30-fw-research/tree/522e1b49c0da89b19a7dc96826421e67fd83d135/qemu/kit).

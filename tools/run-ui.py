@@ -29,9 +29,11 @@ p.add_argument('--ntsc',action='store_true',help='require the independently stag
 p.add_argument('--hevc30',action='store_true',help='require the derived native HEVC30/25 appFw profile')
 p.add_argument('--pixel-shift',action='store_true',help='require the derived original 4/16-shot Pixel Shift menu profile')
 p.add_argument('--movie-focus',action='store_true',help='require the derived burst-v7 appFw Movie Focus Mode profile')
+p.add_argument('--raw-menu',action='store_true',help='require the derived appFw RAW File Type menu profile')
+p.add_argument('--display',default='none',help='QEMU display backend, e.g. none or gtk,gl=off')
 a=p.parse_args()
-if sum((a.burst_config,a.appfw_burst,a.hevc30,a.pixel_shift,a.movie_focus)) > 1:
-    p.error('select one of --burst-config, --appfw-burst, --hevc30, --pixel-shift or --movie-focus')
+if sum((a.burst_config,a.appfw_burst or a.raw_menu,a.hevc30,a.pixel_shift,a.movie_focus)) > 1:
+    p.error('only --appfw-burst + --raw-menu may be combined; select one of --burst-config, --appfw-burst, --hevc30, --pixel-shift, --movie-focus or --raw-menu')
 if 'EXPOSURE_MODE' in a.key and not a.pixel_shift:
     p.error('EXPOSURE_MODE requires the staged --pixel-shift input profile')
 if not 50 <= a.hold_ms <= 5000: p.error('--hold-ms must be 50..5000')
@@ -52,6 +54,8 @@ if assets.get('appfw_pixel_shift',{}).get('enabled',False) != a.pixel_shift:
     p.error('staging/run pixel-shift mismatch; run FX30_PIXEL_SHIFT=%d tools/stage-ui.py first' % a.pixel_shift)
 if assets.get('appfw_movie_focus',{}).get('enabled',False) != a.movie_focus:
     p.error('staging/run movie-focus mismatch; run FX30_MOVIE_FOCUS=%d tools/stage-ui.py first' % a.movie_focus)
+if assets.get('appfw_rawmenu',{}).get('enabled',False) != a.raw_menu:
+    p.error('staging/run raw-menu mismatch; restage with matching FX30_RAW_MENU')
 cpio=KIT/'ui.cpio'
 if cpio.stat().st_size != assets['cpio']['size']:
     p.error('staged CPIO size differs from ui-assets.json; restage before running')
@@ -60,7 +64,7 @@ with cpio.open('rb') as stream:
 if digest != assets['cpio']['sha256']:
     p.error('staged CPIO SHA-256 differs from ui-assets.json; restage before running')
 run=KIT/'menu-runs'/(time.strftime('%Y%m%d-%H%M%S-')+a.name)
-with Guest(run, KIT/'ui.cpio', smp=a.smp,extra_cmdline='fx30.run=1 memrsv=0x00020000@0x41d000000:uc fullsystem.sound-owner=1 memrsv=0x00500000@0x41e100000:uc memrsv=0x00160000@0x41c000000:uc fullsystem.pin-control-memory=1 memrsv=0x00002000@0x500000000:uc') as vm:
+with Guest(run, KIT/'ui.cpio', smp=a.smp,display=a.display,extra_cmdline='fx30.run=1 memrsv=0x00020000@0x41d000000:uc fullsystem.sound-owner=1 memrsv=0x00500000@0x41e100000:uc memrsv=0x00160000@0x41c000000:uc fullsystem.pin-control-memory=1 memrsv=0x00002000@0x500000000:uc') as vm:
     (run/'ui-assets.json').write_text(json.dumps(assets,indent=2,sort_keys=True)+'\n')
     vm.wait_ready(180)
     print('GUEST_READY',run,flush=True)

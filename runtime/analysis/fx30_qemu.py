@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-KIT = Path(__file__).resolve().parent
+KIT = Path(os.environ.get('FX30_RUNTIME_ANALYSIS', Path(__file__).resolve().parent))
 ROOT = KIT.parent.parent
 SOURCES = ROOT / 'runtime/sources/qemu-11.1.2'
 QEMU = SOURCES / 'build-sony-ui/qemu-system-aarch64'
@@ -118,10 +118,9 @@ def build_cmdline(kemco, initrd_size, timers=True, extra='', include=()):
     blacklist = list(BLACKLIST)
     if not timers:
         blacklist.insert(0, '__boottime___udif_init_udif_hwtimer')
-    parts = ['console=ttyAMA0', 'earlycon=pl011,0x09000000', 'loglevel=8', 'root=/dev/ram0',
+    parts = ['console=ttyAMA0', 'earlycon=pl011,0x09000000', 'loglevel=3', 'root=/dev/ram0',
              'init=/bin/sh', 'ramdisk_size=%d' % kib, 'rdinit=/init']
     parts += kemco_tokens(kemco, include=tuple(include))
-    parts.append('initcall_debug')
     parts.append('initcall_blacklist=' + ','.join(blacklist))
     if extra:
         parts.append(extra)
@@ -209,7 +208,13 @@ class Guest:
                              self.rootfs.stat().st_size, smp=smp)
         self.console = self.dir / 'console.log'
         self._log = self.console.open('wb')
+        icount = os.environ.get('FX30_QEMU_ICOUNT', '')
+        icount_args = []
+        if icount:
+            icount_args = ['-icount', 'shift=auto,sleep=off' if icount == '1' else icount]
         args = [str(QEMU), '-machine', 'virt,secure=off,gic-version=2', '-cpu', 'cortex-a35',
+                '-accel', 'tcg,tb-size=1024',
+                *icount_args,
                 '-smp', str(smp), '-m', str(RAM_MB), '-nodefaults', '-display', display,
                 '-monitor', 'none', '-serial', 'stdio', '-nic', 'none', '-no-reboot',
                 *(['-device', 'ramfb,id=fx30-screen'] if ramfb else []),
@@ -228,9 +233,20 @@ class Guest:
         self._qmp_dir = Path(tempfile.mkdtemp(prefix='fx30-qmp-'))
         self.qmp_path = self._qmp_dir / 'sock'
         args += ['-qmp', 'unix:%s,server=on,wait=off' % self.qmp_path]
+        gdb_path = self._qmp_dir / 'gdb' if os.environ.get('FX30_QEMU_GDB') == '1' else None
+        if gdb_path is not None:
+            args += ['-gdb', 'unix:%s,server=on,wait=off' % gdb_path]
+        if os.environ.get('FX30_RAMFX_CHECKPOINT') == '1':
+            self.qtest_path = self._qmp_dir / 'timer-qtest'
+            args += ['-qtest', 'unix:%s,server=on,wait=off' % self.qtest_path,
+                     '-qtest-log', '/dev/null']
+        if os.environ.get('FX30_NAV_RESTORE'):
+            args += ['-incoming', 'defer']
         environment = {**os.environ, 'QEMU_SONY_TIMERS': '1' if timers else '0'}
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=self._log,
                                      stderr=subprocess.STDOUT, cwd=str(self.dir), env=environment)
+        if gdb_path is not None:
+            (self.dir / 'gdb-socket.txt').write_text(str(gdb_path) + '\n')
         self._closed = False
 
     def wait_ready(self, timeout=300):
@@ -255,7 +271,9 @@ class Guest:
         data = bytearray()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            chunk = self.console.read_bytes()[start + len(data):]
+            with self.console.open('rb') as stream:
+                stream.seek(start + len(data))
+                chunk = stream.read()
             if chunk:
                 data.extend(chunk)
             match = re.search(rb'\n' + marker.encode() + rb':([0-9]+)\r?\n', bytes(data))

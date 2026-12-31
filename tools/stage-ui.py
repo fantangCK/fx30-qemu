@@ -30,10 +30,14 @@ hevc_enabled=os.environ.get('FX30_HEVC30') == '1'
 hevc_compact=os.environ.get('FX30_HEVC_COMPACT') == '1'
 pixel_enabled=os.environ.get('FX30_PIXEL_SHIFT') == '1'
 focus_enabled=os.environ.get('FX30_MOVIE_FOCUS') == '1'
+rawmenu_enabled=os.environ.get('FX30_RAW_MENU') == '1'
+native_still_enabled=os.environ.get('FX30_NATIVE_STILL', '1' if appfw_enabled or pixel_enabled or burst_enabled else '0') == '1'
+native_still_audit={'enabled':native_still_enabled}
 if hevc_compact and not hevc_enabled:
     raise ValueError('FX30_HEVC_COMPACT requires FX30_HEVC30')
-if sum((burst_enabled, appfw_enabled, hevc_enabled, pixel_enabled, focus_enabled)) > 1:
-    raise ValueError('select one of FX30_BURST_CONFIG, FX30_APPFW_BURST, FX30_HEVC30, FX30_PIXEL_SHIFT or FX30_MOVIE_FOCUS')
+combo = appfw_enabled and rawmenu_enabled and not (hevc_enabled or pixel_enabled or focus_enabled or burst_enabled)
+if sum((burst_enabled, appfw_enabled, hevc_enabled, pixel_enabled, focus_enabled, rawmenu_enabled)) > 1 and not combo:
+    raise ValueError('only FX30_APPFW_BURST + FX30_RAW_MENU may be combined; select one of FX30_BURST_CONFIG, FX30_APPFW_BURST, FX30_HEVC30, FX30_PIXEL_SHIFT, FX30_MOVIE_FOCUS or FX30_RAW_MENU')
 spec=importlib.util.spec_from_file_location('patch_appfw_burst', ROOT/'tools/patch-appfw-burst.py')
 appfw_module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(appfw_module)
@@ -41,18 +45,20 @@ appfw_audit={'enabled':appfw_enabled}
 hevc_audit={'enabled':hevc_enabled}
 pixel_audit={'enabled':pixel_enabled}
 focus_audit={'enabled':focus_enabled}
+rawmenu_audit={'enabled':rawmenu_enabled}
 appfw_target=root/'usr/lib/appFw.so'
 original_appfw=KIT/'ui-originals/appFw.so'
 if not original_appfw.exists():
     if sha256_file(appfw_target) != appfw_module.APPFW_SHA256:
         raise ValueError('no pristine appFw.so in ui-originals')
     shutil.copy2(appfw_target,original_appfw)
-derived_appfw=KIT/('appfw-movie-focus' if focus_enabled else
+derived_appfw=KIT/('appfw-rawmenu' if rawmenu_enabled else
+                  'appfw-movie-focus' if focus_enabled else
                   'appfw-pixel-shift' if pixel_enabled else
                   'appfw-hevc30-compact' if hevc_compact else
                   'appfw-hevc30' if hevc_enabled else 'appfw-burst')/'appFw.so'
 derived_manifest=derived_appfw.parent/'manifest.json'
-if hevc_enabled or pixel_enabled or focus_enabled:
+if hevc_enabled or pixel_enabled or focus_enabled or rawmenu_enabled:
     if derived_manifest.is_symlink():
         raise ValueError('refusing a symlink derived manifest')
     for protected in (original_appfw, derived_appfw, appfw_target):
@@ -109,7 +115,25 @@ if focus_enabled:
         raise ValueError('derived movie-focus appFw.so readback mismatch')
     focus_audit['enabled']=True
     derived_manifest.write_text(json.dumps(focus_audit,indent=2,sort_keys=True)+'\n')
-appfw_source=derived_appfw if appfw_enabled or hevc_enabled or pixel_enabled or focus_enabled else original_appfw
+if rawmenu_enabled:
+    spec=importlib.util.spec_from_file_location('patch_appfw_rawmenu', ROOT/'tools/patch-appfw-rawmenu.py')
+    rawmenu_module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rawmenu_module)
+    if appfw_enabled:
+        base_bytes=patched
+    else:
+        base_bytes=original_appfw.read_bytes()
+    patched,rawmenu_audit=rawmenu_module.patch_bytes(base_bytes, expected_sha256=(appfw_audit['output_sha256'] if appfw_enabled else rawmenu_module.APPFW_SHA256))
+    derived_appfw.parent.mkdir(exist_ok=True)
+    derived_appfw.write_bytes(patched)
+    if derived_appfw.read_bytes() != patched:
+        raise ValueError('derived rawmenu appFw.so readback mismatch')
+    rawmenu_audit['enabled']=True
+    derived_manifest.write_text(json.dumps(rawmenu_audit,indent=2,sort_keys=True)+'\n')
+if appfw_enabled or hevc_enabled or pixel_enabled or focus_enabled or rawmenu_enabled:
+    appfw_source=derived_appfw
+else:
+    appfw_source=original_appfw
 appfw_target.chmod(0o755)
 shutil.copy2(appfw_source,appfw_target)
 appfw_target.chmod(0o555)
@@ -216,7 +240,7 @@ if os.environ.get('FX30_CAPTURE_INPUT_PROBE') == '1':
 if burst_enabled:
     settings=settings.replace('export LD_PRELOAD=', 'export FX30_BURST_CONFIG=1\nexport LD_PRELOAD=', 1)
     settings += '(sleep 8; /simulation/backup-dump 0x02cf013b 1; /simulation/backup-dump 0x02cf02ae 1) &\n'
-if appfw_enabled or pixel_enabled:
+if native_still_enabled:
     settings=settings.replace('export LD_PRELOAD=', 'export FX30_NATIVE_STILL=1\nexport LD_PRELOAD=', 1)
 if pixel_enabled:
     settings=settings.replace('export LD_PRELOAD=', 'export FX30_PIXEL_SHIFT_OBSERVE=1\nexport LD_PRELOAD=', 1)
@@ -252,6 +276,8 @@ manifest={'schema':1,'model':'0x11030082','version':'6.01',
           'appfw_hevc30':hevc_audit,
           'appfw_pixel_shift':pixel_audit,
           'appfw_movie_focus':focus_audit,
+          'appfw_rawmenu':rawmenu_audit,
+          'native_still':native_still_audit,
           'cpio':{'path':output.name,'size':size,'sha256':sha256_file(output)},
           'guest_files':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
                          for p in [root/'cp/SysSound.bin',target,usb_target,*sorted((root/'simulation').glob('*.so')),
@@ -260,7 +286,7 @@ if burst_enabled:
     manifest['guest_files']['simulation/Backup-burst.bin']=sha256_file(burst_image)
 if ntsc_enabled:
     manifest['guest_files']['simulation/Backup-ntsc.bin']=sha256_file(ntsc_image)
-if appfw_enabled or hevc_enabled or pixel_enabled or focus_enabled:
+if appfw_enabled or hevc_enabled or pixel_enabled or focus_enabled or rawmenu_enabled:
     manifest['guest_files']['usr/lib/appFw.so']=sha256_file(appfw_target)
 (KIT/'ui-assets.json').write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')
 print('UI_CPIO',size)
